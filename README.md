@@ -1,1 +1,1 @@
-to connect database, Go to Properties - SQL - Run lalaspinDB.sql 👍
+to connect database, Go to lalaspin -> Properties -> SQL -> Run lalaspinDB.sql 👍
