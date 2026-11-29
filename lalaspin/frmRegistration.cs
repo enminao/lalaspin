@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -13,9 +15,17 @@ namespace lalaspin
 {
     public partial class frmRegistration : Form
     {
+        private float ui = 1f; // makes everything bigger or smaller to fit the screen
+
+        // "Go back" buttons, made in code and not in the designer
+        private readonly Button btnBackFirst = new Button();
+        private readonly Button btnBackSecond = new Button();
+
         public frmRegistration()
         {
             InitializeComponent();
+            this.WindowState = FormWindowState.Maximized;
+            this.FormBorderStyle = FormBorderStyle.None;
             pnlNext.Location = pnlRegistration.Location;
             pnlNext.Size = pnlRegistration.Size;
             pnlNext.Visible = false;
@@ -28,14 +38,14 @@ namespace lalaspin
                 string.IsNullOrWhiteSpace(txtbAge.Text) ||
                 string.IsNullOrWhiteSpace(txtbNumber.Text))
             {
-                MessageBox.Show("Please fill in all fields.");
+                CartoonPopup.Display(this, "Please fill in all fields.");
                 return;
             }
 
             // check the age here so the person does not find out on the second page
             if (!int.TryParse(txtbAge.Text, out _))
             {
-                MessageBox.Show("Age must be a number.");
+                CartoonPopup.Display(this, "Age must be a number.");
                 return;
             }
 
@@ -49,13 +59,13 @@ namespace lalaspin
                 string.IsNullOrWhiteSpace(txtbPassword.Text) ||
                 string.IsNullOrWhiteSpace(txtbRePassword.Text))
             {
-                MessageBox.Show("Please fill in all fields.");
+                CartoonPopup.Display(this, "Please fill in all fields.");
                 return;
             }
 
             if (txtbPassword.Text != txtbRePassword.Text)
             {
-                MessageBox.Show("Passwords do not match.");
+                CartoonPopup.Display(this, "Passwords do not match.");
                 txtbRePassword.Clear();
                 txtbRePassword.Focus();
                 return;
@@ -63,7 +73,7 @@ namespace lalaspin
 
             if (!int.TryParse(txtbAge.Text, out int age))
             {
-                MessageBox.Show("Age must be a number.");
+                CartoonPopup.Display(this, "Age must be a number.");
                 return;
             }
 
@@ -95,16 +105,16 @@ namespace lalaspin
             }
             catch (SqlException ex) when (ex.Number == 2627 || ex.Number == 2601)
             {
-                MessageBox.Show("That username is already taken.");
+                CartoonPopup.Display(this, "That username is already taken.");
                 return; // stay on this form
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Database error: " + ex.Message);
+                CartoonPopup.Display(this, "Database error: " + ex.Message);
                 return; // stay on this form
             }
 
-            MessageBox.Show("Registration complete!");
+            CartoonPopup.Display(this, "Registration complete", "All aboard");
 
             frmStart start = new frmStart();
             start.Show();
@@ -114,6 +124,196 @@ namespace lalaspin
         private void textBox2_TextChanged(object sender, EventArgs e)
         {
 
+        }
+
+        // Step 1: leaves the registration form, after asking first.
+        private void btnBackFirst_Click(object sender, EventArgs e)
+        {
+            TextBox[] boxes =
+            {
+                txtbFirstName, txtbLastName, txtbAge, txtbNumber,
+                txtbUsername, txtbPassword, txtbRePassword
+            };
+
+            string question = boxes.Any(b => b.Text.Length > 0)
+                ? "Leave this page? What you typed will be erased."
+                : "Leave the sign up page?";
+
+            if (!CartoonPopup.Confirm(this, question, "Go back", "Go back", "Stay"))
+                return;
+
+            foreach (TextBox box in boxes)
+                box.Clear();
+
+            // always go back to frmStart, using the one that is already open if there is one
+            Form start = Application.OpenForms.OfType<frmStart>().FirstOrDefault() ?? new frmStart();
+            start.Show();
+            this.Hide();
+        }
+
+        // Step 2: returns to step 1. Nothing is erased, so there is no need to ask.
+        private void btnBackSecond_Click(object sender, EventArgs e)
+        {
+            pnlNext.Visible = false;
+            pnlRegistration.Visible = true;
+            AcceptButton = btnConfirmRegister; // Enter
+            CancelButton = btnBackFirst;       // Esc
+            txtbFirstName.Focus();
+        }
+
+        // ---------- look of the form ----------
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+
+            ui = Math.Max(0.75f, Math.Min(1.25f, ClientSize.Height / 760f));
+            DoubleBuffered = true;
+            SetBackground();
+
+            BuildPage(pnlRegistration, "Sign up", "Step 1 of 2",
+                new[] { "First name", "Last name", "Age", "Contact number" },
+                new[] { txtbFirstName, txtbLastName, txtbAge, txtbNumber },
+                btnConfirmRegister, "Confirm", btnBackFirst);
+
+            BuildPage(pnlNext, "Your account", "Step 2 of 2",
+                new[] { "Username", "Password", "Re-enter password" },
+                new[] { txtbUsername, txtbPassword, txtbRePassword },
+                btnRegister, "Submit", btnBackSecond);
+
+            txtbPassword.UseSystemPasswordChar = true;
+            txtbRePassword.UseSystemPasswordChar = true;
+
+            btnBackFirst.Click += btnBackFirst_Click;
+            btnBackSecond.Click += btnBackSecond_Click;
+
+            // Enter and Esc click the buttons of the page you are on
+            AcceptButton = btnConfirmRegister;
+            CancelButton = btnBackFirst;
+            ActiveControl = txtbFirstName;
+
+            pnlNext.VisibleChanged += (sender, args) =>
+            {
+                if (!pnlNext.Visible) return;
+                AcceptButton = btnRegister;
+                CancelButton = btnBackSecond;
+                BeginInvoke((Action)(() => txtbUsername.Focus()));
+            };
+
+            Resize += (sender, args) => CenterPages();
+            CenterPages();
+        }
+
+        private void SetBackground()
+        {
+            Image picture = CartoonUI.LoadImage("all_background.png");
+            if (picture == null || ClientSize.Width == 0 || ClientSize.Height == 0)
+            {
+                BackColor = CartoonUI.Metal;
+                return;
+            }
+
+            // resize once to the screen size (without squishing) so repainting stays fast
+            var scaled = new Bitmap(ClientSize.Width, ClientSize.Height);
+            using (var g = Graphics.FromImage(scaled))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                float zoom = Math.Max((float)scaled.Width / picture.Width, (float)scaled.Height / picture.Height);
+                float w = picture.Width * zoom, h = picture.Height * zoom;
+                g.DrawImage(picture, (scaled.Width - w) / 2, (scaled.Height - h) / 2, w, h);
+            }
+            picture.Dispose();
+
+            BackgroundImage = scaled;
+            BackgroundImageLayout = ImageLayout.None;
+        }
+
+        private void BuildPage(Panel page, string title, string step,
+                               string[] captions, TextBox[] boxes, Button button, string buttonText, Button back)
+        {
+            page.SuspendLayout();
+
+            page.Parent = this;
+            page.Dock = DockStyle.None;
+            page.Anchor = AnchorStyles.None;
+            page.BorderStyle = BorderStyle.None;
+            page.BackgroundImage = null;
+            page.BackColor = Color.Transparent;
+            page.Size = new Size(Px(560), Px(640));
+
+            // stops the panel from flickering
+            typeof(Control).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)
+                           .SetValue(page, true, null);
+
+            Font titleFont = CartoonUI.CartoonFont(46 * ui);
+            Font stepFont = CartoonUI.CartoonFont(17 * ui);
+            Font labelFont = CartoonUI.CartoonFont(18 * ui);
+
+            page.Paint += (sender, e) =>
+            {
+                CartoonUI.RivetFrame(e.Graphics, page.Size, ui);
+                CartoonUI.OutlinedText(e.Graphics, title, titleFont,
+                    new RectangleF(0, Px(44), page.Width - Px(12), Px(64)), ui);
+                TextRenderer.DrawText(e.Graphics, step, stepFont,
+                    new Rectangle(0, Px(108), page.Width - Px(12), Px(24)), CartoonUI.Dark,
+                    TextFormatFlags.HorizontalCenter);
+            };
+
+            // a page with fewer fields starts lower so it stays in the middle
+            int y = 144 + (4 - boxes.Length) * 40;
+
+            for (int i = 0; i < boxes.Length; i++)
+            {
+                var label = new Label
+                {
+                    Text = captions[i],
+                    Font = labelFont,
+                    ForeColor = CartoonUI.Ink,
+                    BackColor = CartoonUI.Paper,
+                    AutoSize = false,
+                    Bounds = new Rectangle(Px(72), Px(y), Px(404), Px(24))
+                };
+
+                var field = new InkField(boxes[i], ui)
+                {
+                    Bounds = new Rectangle(Px(72), Px(y + 28), Px(404), Px(48)),
+                    TabIndex = i
+                };
+
+                page.Controls.Add(label);
+                page.Controls.Add(field);
+                y += 84;
+            }
+
+            AddButton(page, button, buttonText, 286, boxes.Length, false);
+            AddButton(page, back, "Go back", 72, boxes.Length + 1, true);
+
+            page.ResumeLayout();
+            page.BringToFront();
+        }
+
+        private void AddButton(Panel page, Button button, string text, int x, int order, bool light)
+        {
+            CartoonUI.StyleButton(button, text, ui, light);
+            button.Parent = page;
+            button.Dock = DockStyle.None;
+            button.Anchor = AnchorStyles.None;
+            button.Bounds = new Rectangle(Px(x), Px(504), Px(190), Px(68));
+            button.TabIndex = order;
+            button.BringToFront();
+        }
+
+        private void CenterPages()
+        {
+            var spot = new Point((ClientSize.Width - pnlRegistration.Width) / 2,
+                                 (ClientSize.Height - pnlRegistration.Height) / 2);
+            pnlRegistration.Location = spot;
+            pnlNext.Location = spot;
+        }
+
+        private int Px(int value)
+        {
+            return (int)Math.Round(value * ui);
         }
     }
 }
