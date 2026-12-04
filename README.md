@@ -1,3 +1,14 @@
+## Database
+
+The database script is in the `SQL` folder of the project.
+
+1. Open the `lalaspin` folder, then the `SQL` folder.
+2. Open `lalaspinDB.sql` in your database tool and run it.
+3. That's it, you're good to go.
+
+Need help? Feel free to contact me.
+
+
 # Lalaspin
 
 A slot-machine game with a player portal and an admin panel. Players can register, log in and spin the reels. Admins can manage player accounts.
