@@ -1,8 +1,10 @@
+
 -- =============================================
--- RegistrationDB
+-- LalaSpin Database Setup
+-- Database: RegistrationDB
 -- =============================================
 
--- Create database if it does not exist
+-- Create Database
 IF DB_ID('RegistrationDB') IS NULL
 BEGIN
     CREATE DATABASE RegistrationDB;
@@ -26,35 +28,8 @@ CREATE TABLE dbo.Users
     Username  NVARCHAR(50) NOT NULL UNIQUE,
     [Password] NVARCHAR(50) NOT NULL,
     Balance   DECIMAL(18,2) NOT NULL DEFAULT 0,
-    IsAdmin   BIT NOT NULL CONSTRAINT DF_Users_IsAdmin DEFAULT 0
-);
-GO
-
--- =============================================
--- Default Admin Account
--- =============================================
-
-INSERT INTO dbo.Users
-(
-    FirstName,
-    LastName,
-    Age,
-    ContactNo,
-    Username,
-    [Password],
-    Balance,
-    IsAdmin
-)
-VALUES
-(
-    'Admin',
-    'Admin',
-    18,
-    '0000000000',
-    'admin',
-    'admin123',
-    0,
-    1
+    IsAdmin   BIT NOT NULL DEFAULT 0,
+    CreatedAt DATETIME NOT NULL DEFAULT GETDATE()
 );
 GO
 
@@ -69,12 +44,26 @@ CREATE TABLE dbo.WinHistory
     Bet        DECIMAL(18,2) NOT NULL,
     WinAmount  DECIMAL(18,2) NOT NULL,
     IsFreeSpin BIT NOT NULL DEFAULT 0,
-    WonAt      DATETIME NOT NULL DEFAULT GETDATE()
+    IsBonus    BIT NOT NULL DEFAULT 0,
+    WonAt      DATETIME NOT NULL DEFAULT GETDATE(),
+
+    CONSTRAINT FK_WinHistory_Users
+        FOREIGN KEY (UserId) REFERENCES dbo.Users(Id)
 );
 GO
 
 -- =============================================
--- Display Tables
+-- Default Admin Account
+-- =============================================
+
+INSERT INTO dbo.Users
+    (FirstName, LastName, Age, ContactNo, Username, [Password], Balance, IsAdmin)
+VALUES
+    ('Admin', 'Admin', 18, '0000000000', 'admin', 'admin123', 0, 1);
+GO
+
+-- =============================================
+-- View Database Records
 -- =============================================
 
 SELECT * FROM dbo.Users;
