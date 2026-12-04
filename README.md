@@ -24,7 +24,7 @@ Start menu → Register → Log in & play → Back to start menu → "?" menu �
 ## Getting started
 
 ```bash
-git clone https://github.com/<your-username>/<repo-name>.git
+git clone https://github.com/<your-username>/lalaspin.git
 ```
 
 <!-- TODO: add the requirements and the build / run steps for your project here -->
@@ -35,7 +35,7 @@ git clone https://github.com/<your-username>/<repo-name>.git
 
 When the app opens you land on the **Player login** screen.
 
-!<img width="1456" height="818" alt="image" src="https://github.com/user-attachments/assets/98de670d-9014-4d11-9138-527d0910b532" />
+<img width="1456" height="818" alt="image" src="https://github.com/user-attachments/assets/98de670d-9014-4d11-9138-527d0910b532" />
 
 From here you can:
 
@@ -59,7 +59,7 @@ Click **No account yet? Create one**. Sign-up has two steps.
 
 Click **Confirm** to continue, or **Go back** to return to the start menu.
 
-!<img width="1456" height="818" alt="image" src="https://github.com/user-attachments/assets/328348cd-bb1b-4b3d-b643-209e4df7fe5a" />
+<img width="1456" height="818" alt="image" src="https://github.com/user-attachments/assets/328348cd-bb1b-4b3d-b643-209e4df7fe5a" />
 
 
 **Step 2 of 2: Your account**
@@ -72,14 +72,14 @@ Click **Confirm** to continue, or **Go back** to return to the start menu.
 
 Click **Submit** to create your account, or **Go back** to edit your details.
 
-!<img width="1456" height="818" alt="image" src="https://github.com/user-attachments/assets/faf6e37d-0e45-4b26-a3ee-9414e0bfd199" />
+<img width="1456" height="818" alt="image" src="https://github.com/user-attachments/assets/faf6e37d-0e45-4b26-a3ee-9414e0bfd199" />
 
 
 ### 3. Sign in and play
 
 Back on the start menu, enter your **username** and **password** and click **Log in**. The slot game opens.
 
-!<img width="1456" height="818" alt="image" src="https://github.com/user-attachments/assets/1ccee634-20cc-4384-b682-91f2a9ee62f9" />
+<img width="1456" height="818" alt="image" src="https://github.com/user-attachments/assets/1ccee634-20cc-4384-b682-91f2a9ee62f9" />
 
 
 The top of the screen shows your **Balance**, the result of your last spin (for example *No win*) and your current **Bet**.
@@ -103,7 +103,7 @@ When you are done playing, use the in-game menu (☰) to return to the start men
 
 Click the **?** button in the top-right corner of the start menu.
 
-!<img width="1456" height="818" alt="image" src="https://github.com/user-attachments/assets/635a2296-960e-448a-8338-5a644154e584" />
+<img width="1456" height="818" alt="image" src="https://github.com/user-attachments/assets/635a2296-960e-448a-8338-5a644154e584" />
 
 
 | Option | What it does |
@@ -123,7 +123,7 @@ Choose **Admin log in** from the "?" menu and enter the default admin credential
 
 Click **Login**, or **Go back** to return to the start menu.
 
-!<img width="1456" height="819" alt="image" src="https://github.com/user-attachments/assets/1e26a6bf-2b6b-4405-9e7f-97ec69d0d04f" />
+<img width="1456" height="819" alt="image" src="https://github.com/user-attachments/assets/1e26a6bf-2b6b-4405-9e7f-97ec69d0d04f" />
 
 
 > These are the default demo credentials. Change them before sharing or deploying your own copy.
@@ -132,7 +132,7 @@ Click **Login**, or **Go back** to return to the start menu.
 
 After logging in you see the **Players** list.
 
-!<img width="1456" height="819" alt="image" src="https://github.com/user-attachments/assets/ccaee6b9-7a0c-476a-9b8b-8135b7182f50" />
+<img width="1456" height="819" alt="image" src="https://github.com/user-attachments/assets/ccaee6b9-7a0c-476a-9b8b-8135b7182f50" />
 
 
 - **Search** by name, username or Id, and use **Filter** to narrow the list
