@@ -117,7 +117,7 @@ namespace lalaspin
         public frmMain()
         {
             InitializeComponent();
-
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Text = "Slot Game";
             this.WindowState = FormWindowState.Maximized;
             this.FormBorderStyle = FormBorderStyle.None;
@@ -354,7 +354,8 @@ namespace lalaspin
         private void BuildBottomBar()
         {
             AddRoundButton(spinButton, 390, 625, 124);
-            spinButton.Click += (s, e) => { ShowSettings(false); ShowBuyPanel(false); Spin(); };
+            // a manual spin stops auto spin and closes every menu first
+            spinButton.Click += (s, e) => { StopAuto(); ShowSettings(false); ShowBuyPanel(false); ShowAutoPanel(false); Spin(); };
 
             AddRoundButton(btnBetDown, 276, 625, 62);
             btnBetDown.Click += (s, e) => ChangeBet(-1);
@@ -362,7 +363,7 @@ namespace lalaspin
             AddRoundButton(btnBetUp, 504, 625, 62);
             btnBetUp.Click += (s, e) => ChangeBet(1);
 
-            AddRoundButton(btnFast, 650, 625, 74);
+            AddRoundButton(btnFast, 624, 625, 66); // mirrors Buy Bonus, auto spin mirrors the settings button
             btnFast.Click += (s, e) =>
             {
                 fastSpin = !fastSpin;
@@ -374,6 +375,8 @@ namespace lalaspin
 
             AddRoundButton(btnSettings, 70, 625, 66);
             btnSettings.Click += (s, e) => { if (!inBonus) ShowSettings(!pnlSettings.Visible); }; // no menu during free spins
+
+            BuildAutoSpin(); // the auto spin button and panel are built in frmMain.AutoSpin.cs
 
             BuildSettings(); // the settings menu is built in frmMain.Menu.cs
         }
@@ -410,10 +413,11 @@ namespace lalaspin
 
         private void MainForm_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Escape && (pnlSettings.Visible || BuyPanelOpen))
+            if (e.KeyCode == Keys.Escape && (pnlSettings.Visible || BuyPanelOpen || AutoPanelOpen))
             {
                 ShowSettings(false); // Esc closes the menus first
                 ShowBuyPanel(false);
+                ShowAutoPanel(false);
                 e.Handled = true;
                 e.SuppressKeyPress = true;
                 return;
@@ -429,6 +433,7 @@ namespace lalaspin
 
             if (e.KeyCode == Keys.Space && !(ActiveControl is TextBox))
             {
+                StopAuto(); // a manual spin stops auto spin
                 Spin();
                 e.Handled = true;
                 e.SuppressKeyPress = true;
@@ -530,12 +535,13 @@ namespace lalaspin
             return multiplier;
         }
 
-        // automatic is true only for the free spins, which start by themselves and cost nothing
+        // automatic is true only for the free spins and for auto spin, which start by themselves.
+        // Free spins cost nothing, auto spins cost the bet like a normal spin.
         private void Spin(bool automatic = false)
         {
             if (spinning) return; // wait until the symbols have landed
             if (inBonus && !automatic) return; // free spins play by themselves
-            if (pnlSettings.Visible || BuyPanelOpen) return; // no spinning while a menu is open
+            if (pnlSettings.Visible || BuyPanelOpen || AutoPanelOpen) return; // no spinning while a menu is open
             // holding Space must not spend the balance faster than the player can see
             if (!automatic && fastSpin && sinceFastSpin.IsRunning && sinceFastSpin.ElapsedMilliseconds < FastSpinWait) return;
 
@@ -550,6 +556,7 @@ namespace lalaspin
 
             Array.Copy(grid, oldGrid, grid.Length); // remember what is on screen now
             FillGrid();
+            spinsDone++; // auto spin counts this to know the spin really started
 
             var winners = new HashSet<int>();
             decimal win = Math.Round((decimal)Evaluate(winners) * bet, 2);
@@ -563,6 +570,10 @@ namespace lalaspin
                 Array.Copy(oldGrid, grid, grid.Length); // keep showing the previous symbols
                 return;
             }
+
+            // history: every normal spin, win or lose. A free spin only when it wins.
+            // (the whole bonus is saved once more at the end, see LogBonus in frmMain.Scatter.cs)
+            if (!inBonus || win > 0) LogSpin(bet, win, inBonus, false);
 
             if (inBonus)
             {
@@ -607,17 +618,15 @@ namespace lalaspin
             lblBalance.Text = "Balance: " + Session.Balance.ToString("N2");
             lblWin.Text = win > 0 ? "WIN " + win.ToString("N2") : "No win";
 
-            if (win > 0) Session.LogWin(inBonus ? bonusBet : Bets[betIndex], win, inBonus); // for the History page
-
             OnResultShown(win, winners); // scatter feature: starts, continues or ends the free spins
         }
 
-        private enum ButtonIcon { Spin, Minus, Plus, Fast, Settings }
+        private enum ButtonIcon { Spin, Minus, Plus, Fast, Auto, Settings }
 
         // a round cartoon button in black and white, drawn with code (no image files needed)
         private class RoundButton : Control
         {
-            public bool Active; // inverted colors (used by fast spin)
+            public bool Active; // inverted colors (used by fast spin and auto spin)
             public bool Dimmed; // faded look
 
             private readonly ButtonIcon icon;
@@ -656,9 +665,12 @@ namespace lalaspin
 
                 int alpha = Dimmed ? 110 : 255;
                 Color ink = Color.FromArgb(alpha, 20, 20, 20);
-                Color face = Active ? Color.FromArgb(alpha, 245, 245, 245)
-                                    : Color.FromArgb(alpha, hover ? 80 : 55, hover ? 80 : 55, hover ? 80 : 55);
-                Color mark = Active ? ink : Color.FromArgb(alpha, 248, 248, 248);
+                // light = white face with a dark mark. Fast spin is the other way around:
+                // white while it is OFF (slashed bolt), dark while it is ON.
+                bool light = icon == ButtonIcon.Fast ? !Active : Active;
+                Color face = light ? Color.FromArgb(alpha, 245, 245, 245)
+                                   : Color.FromArgb(alpha, hover ? 80 : 55, hover ? 80 : 55, hover ? 80 : 55);
+                Color mark = light ? ink : Color.FromArgb(alpha, 248, 248, 248);
 
                 // thick black outline, grey rim, then the face
                 FillCircle(g, ink, 1, 98);
@@ -674,12 +686,36 @@ namespace lalaspin
                 {
                     DrawArrow(g, mark, ink, 23, 50, 310, 9, 10);
                 }
-                else if (icon == ButtonIcon.Fast)
+                else if (icon == ButtonIcon.Auto) // the old fast spin icon: two curved arrows and a play triangle
                 {
                     DrawArrow(g, mark, ink, 23, 195, 125, 7, 8);
                     DrawArrow(g, mark, ink, 23, 15, 125, 7, 8);
                     PointF[] play = { new PointF(43, 39), new PointF(62, 50), new PointF(43, 61) };
                     using (var brush = new SolidBrush(mark)) g.FillPolygon(brush, play);
+                }
+                else if (icon == ButtonIcon.Fast) // a lightning bolt, with a slash through it while fast spin is off
+                {
+                    PointF[] bolt =
+                    {
+                        new PointF(56, 22), new PointF(33, 54), new PointF(48, 54),
+                        new PointF(42, 78), new PointF(68, 44), new PointF(53, 44), new PointF(62, 22)
+                    };
+                    using (var edge = RoundPen(ink, 5))
+                    using (var brush = new SolidBrush(mark))
+                    {
+                        g.DrawPolygon(edge, bolt);
+                        g.FillPolygon(brush, bolt);
+                    }
+
+                    if (!Active)
+                    {
+                        using (var back = RoundPen(ink, 15))
+                        using (var front = RoundPen(mark, 7))
+                        {
+                            g.DrawLine(back, 28, 28, 72, 72);
+                            g.DrawLine(front, 28, 28, 72, 72);
+                        }
+                    }
                 }
                 else if (icon == ButtonIcon.Settings) // three lines, a menu icon
                 {

@@ -16,6 +16,8 @@ namespace lalaspin
         public decimal Bet;
         public decimal Win;
         public bool FreeSpin;
+
+        public bool Bonus;
     }
 
     public static class Session

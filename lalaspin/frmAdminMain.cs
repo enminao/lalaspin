@@ -21,6 +21,7 @@ namespace lalaspin
         public string Password;
         public decimal Balance;
         public bool IsAdmin;
+        public DateTime CreatedAt;
     }
 
     // ListBox that does not flicker while scrolling
@@ -288,6 +289,7 @@ namespace lalaspin
             Controls.Add(btnBack);
 
             BuildMenu(); // the right-click menu, in frmAdminMain.Menu.cs
+            BuildSearch(); // the search box and filter button, in frmAdminMain.Search.cs
 
             Resize += (s, e) => LayoutUi();
             FormClosed += (s, e) =>
@@ -315,6 +317,7 @@ namespace lalaspin
 
             btnBack.Location = new Point(frameRect.Right - btnBack.Width, backTop);
 
+            LayoutSearch();
             RebuildBackground();
             Invalidate();
         }
@@ -376,7 +379,7 @@ namespace lalaspin
 
         private void LoadUsers()
         {
-            const string sql = @"SELECT Id, FirstName, LastName, Age, ContactNo, Username, [Password], Balance, IsAdmin
+            const string sql = @"SELECT Id, FirstName, LastName, Age, ContactNo, Username, [Password], Balance, IsAdmin, CreatedAt
                                  FROM dbo.Users
                                  ORDER BY Id";
             try
@@ -400,19 +403,14 @@ namespace lalaspin
                                 Username = Convert.ToString(reader[5]),
                                 Password = Convert.ToString(reader[6]),
                                 Balance = reader.GetDecimal(7),
-                                IsAdmin = reader.GetBoolean(8)
+                                IsAdmin = reader.GetBoolean(8),
+                                CreatedAt = reader.GetDateTime(9)
                             });
                         }
                     }
                 }
 
-                lstUsers.BeginUpdate();
-                lstUsers.Items.Clear();
-                foreach (var r in rows) lstUsers.Items.Add(r);
-                lstUsers.EndUpdate();
-
-                countText = rows.Count == 1 ? "1 user" : rows.Count + " users";
-                Invalidate();
+                SetUsers(rows); // fills the list and applies the search and filter, in frmAdminMain.Search.cs
             }
             catch (Exception ex)
             {
@@ -480,11 +478,12 @@ namespace lalaspin
                 flags | TextFormatFlags.Right);
 
             // fields in one row, label above value
-            string[] labels = { "Username", "Password", "Age", "Contact", "Balance" };
-            string[] values = { u.Username, u.Password, u.Age.ToString(), u.ContactNo, u.Balance.ToString("N2") };
-            Font[] fonts = { FontValue, FontMono, FontMono, FontMono, FontMono };
-            Color[] colors = { Ink, TextSecondary, Ink, Ink, Ink };
-            float[] weights = { 1.4f, 1.4f, 0.6f, 1.3f, 1.1f };
+            string[] labels = { "Username", "Password", "Age", "Contact", "Balance", "Created" };
+            string[] values = { u.Username, u.Password, u.Age.ToString(), u.ContactNo, u.Balance.ToString("N2"),
+                                u.CreatedAt.ToString("dd MMM yyyy") };
+            Font[] fonts = { FontValue, FontMono, FontMono, FontMono, FontMono, FontMono };
+            Color[] colors = { Ink, TextSecondary, Ink, Ink, Ink, Ink };
+            float[] weights = { 1.3f, 1.3f, 0.5f, 1.3f, 1.0f, 1.2f };
 
             float total = 0f;
             foreach (float wt in weights) total += wt;

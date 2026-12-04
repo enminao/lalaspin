@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -12,6 +13,41 @@ namespace lalaspin
     {
         public string Title = "";
         public float Scale = 1f;
+
+        // Use true for a panel that sits on top of other controls, like a menu. It is then solid
+        // and cut to the rounded shape of the frame, so no square corners show over what is behind it.
+        private bool floating;
+        public bool Floating
+        {
+            get { return floating; }
+            set
+            {
+                floating = value;
+                BackColor = value ? CartoonUI.Paper : Color.Transparent;
+                UpdateShape();
+            }
+        }
+
+        private void UpdateShape()
+        {
+            if (!floating || Width == 0 || Height == 0) return;
+
+            float shadow = 12 * Scale;
+            var outer = new RectangleF(3 * Scale, 3 * Scale, Width - shadow - 6 * Scale, Height - shadow - 6 * Scale);
+            using (var frame = CartoonUI.Rounded(outer, 24 * Scale))
+            using (var drop = CartoonUI.Rounded(new RectangleF(outer.X + shadow, outer.Y + shadow, outer.Width, outer.Height), 24 * Scale))
+            {
+                var shape = new Region(frame);
+                shape.Union(drop);
+                Region = shape;
+            }
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            UpdateShape();
+        }
 
         public FramePanel()
         {
@@ -46,9 +82,16 @@ namespace lalaspin
         private FramePanel card, helpMenu;
         private Label lblUser, lblPass;
         private InkField userField, passField;
-        private Button btnHelp;
+        private Button btnHelp, btnAbout, btnTerms;
         private PictureBox picture;
         private Bitmap machineTilted, machineScaled;
+
+        private const string LogoFile = "lalaspin_logo.png"; // copy it into the IMAGES folder
+        private PictureBox logoBox;
+        private Bitmap logoSource, logoScaled;
+
+        // the three notices along the bottom, see TrustStrip.cs
+        private TrustStrip strip;
 
         public frmStart()
         {
@@ -59,6 +102,8 @@ namespace lalaspin
             FormBorderStyle = FormBorderStyle.None;
             KeyPreview = true;
             DoubleBuffered = true;
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+
         }
 
         // Everything is built in Load, because only now the form has its real maximized size.
@@ -86,15 +131,24 @@ namespace lalaspin
                 leftover.Visible = false;
 
             // the slot machine
+            // it is cut to the edge of the drawing, so it can be stretched to an exact box
             using (Image original = CartoonUI.LoadImage(MachineFile))
-                if (original != null) machineTilted = Tilt(original, MachineTilt);
+                if (original != null) machineTilted = CropToContent(Tilt(original, MachineTilt));
 
             picture = new PictureBox { BackColor = Color.Transparent, SizeMode = PictureBoxSizeMode.Normal, TabStop = false };
             picture.MouseDown += (sender, e) => HideHelp();
             Controls.Add(picture);
 
+            // the logo above the machine, copied into memory so the file is not locked
+            using (Image original = CartoonUI.LoadImage(LogoFile))
+                if (original != null) logoSource = new Bitmap(original);
+
+            logoBox = new PictureBox { BackColor = Color.Transparent, SizeMode = PictureBoxSizeMode.Normal, TabStop = false };
+            logoBox.MouseDown += (sender, e) => HideHelp();
+            Controls.Add(logoBox);
+
             // the login card
-            card = new FramePanel { Title = "Lalaspin", Scale = s };
+            card = new FramePanel { Title = "Player login", Scale = s };
             card.MouseDown += (sender, e) => HideHelp();
             Controls.Add(card);
 
@@ -126,21 +180,34 @@ namespace lalaspin
             btnSubmitLogin.TabIndex = 2;
             card.Controls.AddRange(new Control[] { lblUser, userField, lblPass, passField, btnSubmitLogin, lbRegisterLogin });
 
+            // the three notices along the bottom
+            strip = new TrustStrip(s);
+            strip.MouseDown += (sender, e) => HideHelp();
+            strip.ResponsibleClicked += (sender, e) => CartoonSheet.ShowTerms(this);
+            Controls.Add(strip);
+
             // the "?" button and the small menu it opens
-            helpMenu = new FramePanel { Scale = s, Visible = false };
+            helpMenu = new FramePanel { Scale = s, Floating = true, Visible = false };
             helpMenu.MouseDown += (sender, e) => HideHelp();
 
+            btnAbout = new Button();
+            btnTerms = new Button();
+            CartoonUI.StyleButton(btnAbout, "About", s, true);
+            CartoonUI.StyleButton(btnTerms, "Terms of use", s, true);
             CartoonUI.StyleButton(btnAdmin, "Admin log in", s, true);
             CartoonUI.StyleButton(button1, "Exit application", s);
-            foreach (Button b in new[] { btnAdmin, button1 })
+
+            btnAbout.Click += (sender, e) => { HideHelp(); CartoonSheet.ShowAbout(this); };
+            btnTerms.Click += (sender, e) => { HideHelp(); CartoonSheet.ShowTerms(this); };
+
+            Button[] menuButtons = { btnAbout, btnTerms, btnAdmin, button1 };
+            for (int i = 0; i < menuButtons.Length; i++)
             {
-                b.AutoSize = false;
-                b.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+                menuButtons[i].AutoSize = false;
+                menuButtons[i].Anchor = AnchorStyles.Top | AnchorStyles.Left;
+                menuButtons[i].TabIndex = i;
+                helpMenu.Controls.Add(menuButtons[i]);
             }
-            btnAdmin.TabIndex = 0;
-            button1.TabIndex = 1;
-            helpMenu.Controls.Add(btnAdmin);
-            helpMenu.Controls.Add(button1);
 
             btnHelp = new Button { TabIndex = 99 };
             CartoonUI.StyleButton(btnHelp, "?", s);
@@ -167,24 +234,44 @@ namespace lalaspin
             if (oldBackground != null) oldBackground.Dispose();
             CartoonUI.SetBackground(this, BackgroundFile);
 
-            // slot machine on the left, standing on the waves
+            // Slot machine on the left, wider and shorter than its drawing.
+            // These numbers are the red box, as a share of the screen. Change them to move or resize it.
             if (machineTilted != null)
             {
-                int side = Math.Min((int)(W * 0.46), (int)(H * 0.84));
-                float ratio = Math.Min((float)side / machineTilted.Width, (float)side / machineTilted.Height);
-                var size = new Size((int)(machineTilted.Width * ratio), (int)(machineTilted.Height * ratio));
+                var target = new Rectangle((int)(W * 0.0792), (int)(H * 0.270), (int)(W * 0.4219), (int)(H * 0.574));
 
                 if (machineScaled != null) machineScaled.Dispose();
-                machineScaled = new Bitmap(size.Width, size.Height);
+                machineScaled = new Bitmap(target.Width, target.Height);
                 using (var g = Graphics.FromImage(machineScaled))
                 {
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(machineTilted, 0, 0, size.Width, size.Height);
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.DrawImage(machineTilted, 0, 0, target.Width, target.Height);
                 }
 
                 picture.Image = machineScaled;
-                picture.Bounds = new Rectangle((int)(W * 0.27) - size.Width / 2, (int)(H * 0.53) - size.Height / 2,
-                                               size.Width, size.Height);
+                picture.Bounds = target;
+            }
+
+            // Logo above the machine, fitted inside the green box without stretching.
+            if (logoSource != null)
+            {
+                var box = new Rectangle((int)(W * 0.0750), (int)(H * 0.103), (int)(W * 0.3714), (int)(H * 0.148));
+                float fit = Math.Min((float)box.Width / logoSource.Width, (float)box.Height / logoSource.Height);
+                var size = new Size((int)(logoSource.Width * fit), (int)(logoSource.Height * fit));
+
+                if (logoScaled != null) logoScaled.Dispose();
+                logoScaled = new Bitmap(size.Width, size.Height);
+                using (var g = Graphics.FromImage(logoScaled))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.DrawImage(logoSource, 0, 0, size.Width, size.Height);
+                }
+
+                logoBox.Image = logoScaled;
+                logoBox.Bounds = new Rectangle(box.X + (box.Width - size.Width) / 2,
+                                               box.Y + (box.Height - size.Height) / 2, size.Width, size.Height);
             }
 
             // login card on the right
@@ -202,10 +289,17 @@ namespace lalaspin
             btnHelp.Size = new Size(Px(64), Px(64));
             btnHelp.Location = new Point(W - Px(32) - btnHelp.Width, Px(32));
 
-            helpMenu.Size = new Size(Px(420), Px(268));
-            btnAdmin.Bounds = new Rectangle(Px(56), Px(56), Px(296), Px(64));
-            button1.Bounds = new Rectangle(Px(56), Px(136), Px(296), Px(64));
+            helpMenu.Size = new Size(Px(420), Px(428));
+            btnAbout.Bounds = new Rectangle(Px(56), Px(56), Px(296), Px(64));
+            btnTerms.Bounds = new Rectangle(Px(56), Px(136), Px(296), Px(64));
+            btnAdmin.Bounds = new Rectangle(Px(56), Px(216), Px(296), Px(64));
+            button1.Bounds = new Rectangle(Px(56), Px(296), Px(296), Px(64));
             helpMenu.Location = new Point(btnHelp.Right - (helpMenu.Width - Px(12)), btnHelp.Bottom + Px(8));
+
+            // notices along the bottom, lined up with the machine on the left and the card on the right
+            int stripHeight = Px(68);
+            strip.Bounds = new Rectangle(0, H - stripHeight, W, stripHeight);
+            strip.SetEdges((int)(W * 0.117), card.Right - Px(15));
         }
 
         private Label MakeLabel(string text, float s)
@@ -225,6 +319,45 @@ namespace lalaspin
         private int Px(int value)
         {
             return (int)Math.Round(value * scale);
+        }
+
+        // Cuts away the empty see-through border, so only the drawing itself is left.
+        private static Bitmap CropToContent(Bitmap source)
+        {
+            int minX = source.Width, minY = source.Height, maxX = -1, maxY = -1;
+
+            BitmapData data = source.LockBits(new Rectangle(0, 0, source.Width, source.Height),
+                                              ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                var row = new byte[Math.Abs(data.Stride)];
+                for (int y = 0; y < source.Height; y++)
+                {
+                    System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
+                    for (int x = 0; x < source.Width; x++)
+                        if (row[x * 4 + 3] > 12) // not see-through
+                        {
+                            if (x < minX) minX = x;
+                            if (x > maxX) maxX = x;
+                            if (y < minY) minY = y;
+                            maxY = y;
+                        }
+                }
+            }
+            finally
+            {
+                source.UnlockBits(data);
+            }
+
+            if (maxX < 0) return source; // nothing drawn, keep it as it is
+
+            var area = new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
+            var cropped = new Bitmap(area.Width, area.Height);
+            using (var g = Graphics.FromImage(cropped))
+                g.DrawImage(source, new Rectangle(0, 0, area.Width, area.Height), area, GraphicsUnit.Pixel);
+
+            source.Dispose();
+            return cropped;
         }
 
         // Rotates a picture on a see-through canvas that is big enough to keep every corner.
@@ -292,6 +425,8 @@ namespace lalaspin
             base.OnFormClosed(e);
             if (machineTilted != null) machineTilted.Dispose();
             if (machineScaled != null) machineScaled.Dispose();
+            if (logoSource != null) logoSource.Dispose();
+            if (logoScaled != null) logoScaled.Dispose();
         }
 
         // ---- the same buttons and events as before ----
@@ -322,7 +457,14 @@ namespace lalaspin
             if (Session.Login(user, txtPasswordLogin.Text))
             {
                 frmMain main = new frmMain();
-                main.FormClosed += (sender2, args) => Application.Exit();
+                // Log out shows this form before closing the game, so the app only exits
+                // when the game is closed in some other way.
+                main.FormClosed += (sender2, args) =>
+                {
+                    // Exit only if no start form came back (Log out shows one before closing the game)
+                    if (!Application.OpenForms.OfType<frmStart>().Any(f => f.Visible))
+                        Application.Exit();
+                };
                 main.Show();
                 this.Hide();
             }

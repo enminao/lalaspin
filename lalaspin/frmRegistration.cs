@@ -21,8 +21,14 @@ namespace lalaspin
         private readonly Button btnBackFirst = new Button();
         private readonly Button btnBackSecond = new Button();
 
+        // the "?" button and the small menu it opens, same as on frmStart
+        private FramePanel helpMenu;
+        private Button btnHelp, btnAbout, btnTerms, btnAdminMenu, btnExit;
+        private float helpScale = 1f;
+
         public frmRegistration()
         {
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             InitializeComponent();
             this.WindowState = FormWindowState.Maximized;
             this.FormBorderStyle = FormBorderStyle.None;
@@ -33,21 +39,7 @@ namespace lalaspin
 
         private void btnConfirmRegister_Click(object sender, EventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(txtbFirstName.Text) ||
-                string.IsNullOrWhiteSpace(txtbLastName.Text) ||
-                string.IsNullOrWhiteSpace(txtbAge.Text) ||
-                string.IsNullOrWhiteSpace(txtbNumber.Text))
-            {
-                CartoonPopup.Display(this, "Please fill in all fields.");
-                return;
-            }
-
-            // check the age here so the person does not find out on the second page
-            if (!int.TryParse(txtbAge.Text, out _))
-            {
-                CartoonPopup.Display(this, "Age must be a number.");
-                return;
-            }
+            if (!PersonalDetailsAreValid()) return;
 
             pnlRegistration.Visible = false;
             pnlNext.Visible = true;
@@ -55,27 +47,9 @@ namespace lalaspin
 
         private void btnRegister_Click(object sender, EventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(txtbUsername.Text) ||
-                string.IsNullOrWhiteSpace(txtbPassword.Text) ||
-                string.IsNullOrWhiteSpace(txtbRePassword.Text))
-            {
-                CartoonPopup.Display(this, "Please fill in all fields.");
-                return;
-            }
+            if (!AccountIsValid()) return;
 
-            if (txtbPassword.Text != txtbRePassword.Text)
-            {
-                CartoonPopup.Display(this, "Passwords do not match.");
-                txtbRePassword.Clear();
-                txtbRePassword.Focus();
-                return;
-            }
-
-            if (!int.TryParse(txtbAge.Text, out int age))
-            {
-                CartoonPopup.Display(this, "Age must be a number.");
-                return;
-            }
+            int age = int.Parse(txtbAge.Text); // already checked on step 1
 
             // new players always start with a balance of 0.
             // OUTPUT INSERTED.Id gives us the new player's Id so we can fill the session.
@@ -91,15 +65,16 @@ namespace lalaspin
                     cmd.Parameters.AddWithValue("@first", txtbFirstName.Text.Trim());
                     cmd.Parameters.AddWithValue("@last", txtbLastName.Text.Trim());
                     cmd.Parameters.AddWithValue("@age", age);
-                    cmd.Parameters.AddWithValue("@contact", txtbNumber.Text.Trim());
-                    cmd.Parameters.AddWithValue("@user", txtbUsername.Text.Trim());
+                    cmd.Parameters.AddWithValue("@contact", FullContactNumber());
+                    cmd.Parameters.AddWithValue("@user", txtbUsername.Text);
                     cmd.Parameters.AddWithValue("@pass", txtbPassword.Text);
 
                     conn.Open();
                     Session.UserId = (int)cmd.ExecuteScalar();
                 }
 
-                Session.Username = txtbUsername.Text.Trim();
+                Session.Username = txtbUsername.Text;
+                Session.PhoneNumber = FullContactNumber();
                 Session.FirstName = txtbFirstName.Text.Trim();
                 Session.Balance = 0;
             }
@@ -129,26 +104,39 @@ namespace lalaspin
         // Step 1: leaves the registration form, after asking first.
         private void btnBackFirst_Click(object sender, EventArgs e)
         {
-            TextBox[] boxes =
-            {
-                txtbFirstName, txtbLastName, txtbAge, txtbNumber,
-                txtbUsername, txtbPassword, txtbRePassword
-            };
-
-            string question = boxes.Any(b => b.Text.Length > 0)
+            string question = HasTypedText()
                 ? "Leave this page? What you typed will be erased."
                 : "Leave the sign up page?";
 
             if (!CartoonPopup.Confirm(this, question, "Go back", "Go back", "Stay"))
                 return;
 
-            foreach (TextBox box in boxes)
-                box.Clear();
+            ResetForm();
 
             // always go back to frmStart, using the one that is already open if there is one
             Form start = Application.OpenForms.OfType<frmStart>().FirstOrDefault() ?? new frmStart();
             start.Show();
             this.Hide();
+        }
+
+        private TextBox[] AllBoxes()
+        {
+            return new[]
+            {
+                txtbFirstName, txtbLastName, txtbAge, txtbNumber,
+                txtbUsername, txtbPassword, txtbRePassword
+            };
+        }
+
+        private bool HasTypedText()
+        {
+            return AllBoxes().Any(b => b.Text.Length > 0);
+        }
+
+        private void ResetForm()
+        {
+            foreach (TextBox box in AllBoxes())
+                box.Clear();
         }
 
         // Step 2: returns to step 1. Nothing is erased, so there is no need to ask.
@@ -184,6 +172,8 @@ namespace lalaspin
             txtbPassword.UseSystemPasswordChar = true;
             txtbRePassword.UseSystemPasswordChar = true;
 
+            SetUpValidation(); // must come after BuildPage
+
             btnBackFirst.Click += btnBackFirst_Click;
             btnBackSecond.Click += btnBackSecond_Click;
 
@@ -199,6 +189,8 @@ namespace lalaspin
                 CancelButton = btnBackSecond;
                 BeginInvoke((Action)(() => txtbUsername.Focus()));
             };
+
+            BuildHelpMenu();
 
             Resize += (sender, args) => CenterPages();
             CenterPages();
@@ -309,6 +301,135 @@ namespace lalaspin
                                  (ClientSize.Height - pnlRegistration.Height) / 2);
             pnlRegistration.Location = spot;
             pnlNext.Location = spot;
+            PlaceHelpMenu();
+        }
+
+        // ---------- the "?" menu ----------
+
+        private void BuildHelpMenu()
+        {
+            // same size rule as frmStart, so the button looks the same on both screens
+            helpScale = Math.Max(0.75f, Math.Min(1.4f, ClientSize.Height / 900f));
+            float s = helpScale;
+
+            helpMenu = new FramePanel { Scale = s, Floating = true, Visible = false };
+            helpMenu.MouseDown += (sender, e) => HideHelp();
+
+            btnAbout = new Button();
+            btnTerms = new Button();
+            btnAdminMenu = new Button();
+            btnExit = new Button();
+            CartoonUI.StyleButton(btnAbout, "About", s, true);
+            CartoonUI.StyleButton(btnTerms, "Terms of use", s, true);
+            CartoonUI.StyleButton(btnAdminMenu, "Admin log in", s, true);
+            CartoonUI.StyleButton(btnExit, "Exit application", s);
+
+            btnAbout.Click += (sender, e) => { HideHelp(); CartoonSheet.ShowAbout(this); };
+            btnTerms.Click += (sender, e) => { HideHelp(); CartoonSheet.ShowTerms(this); };
+            btnAdminMenu.Click += btnAdminMenu_Click;
+            btnExit.Click += btnExit_Click;
+
+            Button[] menuButtons = { btnAbout, btnTerms, btnAdminMenu, btnExit };
+            for (int i = 0; i < menuButtons.Length; i++)
+            {
+                menuButtons[i].TabIndex = i;
+                helpMenu.Controls.Add(menuButtons[i]);
+            }
+
+            btnHelp = new Button { TabIndex = 99 };
+            CartoonUI.StyleButton(btnHelp, "?", s);
+            btnHelp.BackColor = Color.Transparent; // the corners show the background picture
+            btnHelp.Click += (sender, e) =>
+            {
+                if (helpMenu.Visible) HideHelp(); else ShowHelp();
+            };
+
+            Controls.Add(helpMenu);
+            Controls.Add(btnHelp);
+            btnHelp.BringToFront();
+
+            // using anything on the sign up card closes the menu
+            pnlRegistration.MouseDown += (sender, e) => HideHelp();
+            pnlNext.MouseDown += (sender, e) => HideHelp();
+            foreach (TextBox box in AllBoxes())
+                box.Enter += (sender, e) => HideHelp();
+            foreach (Button button in new[] { btnConfirmRegister, btnRegister, btnBackFirst, btnBackSecond })
+                button.GotFocus += (sender, e) => HideHelp();
+        }
+
+        // "?" button in the top right corner, its menu hangs below it
+        private void PlaceHelpMenu()
+        {
+            if (helpMenu == null) return;
+
+            btnHelp.Size = new Size(Hx(64), Hx(64));
+            btnHelp.Location = new Point(ClientSize.Width - Hx(32) - btnHelp.Width, Hx(32));
+
+            helpMenu.Size = new Size(Hx(420), Hx(428));
+            btnAbout.Bounds = new Rectangle(Hx(56), Hx(56), Hx(296), Hx(64));
+            btnTerms.Bounds = new Rectangle(Hx(56), Hx(136), Hx(296), Hx(64));
+            btnAdminMenu.Bounds = new Rectangle(Hx(56), Hx(216), Hx(296), Hx(64));
+            btnExit.Bounds = new Rectangle(Hx(56), Hx(296), Hx(296), Hx(64));
+            helpMenu.Location = new Point(btnHelp.Right - (helpMenu.Width - Hx(12)), btnHelp.Bottom + Hx(8));
+        }
+
+        private void ShowHelp()
+        {
+            helpMenu.Visible = true;
+            helpMenu.BringToFront();
+            btnHelp.BringToFront();
+        }
+
+        private void HideHelp()
+        {
+            if (helpMenu != null) helpMenu.Visible = false;
+        }
+
+        private void btnAdminMenu_Click(object sender, EventArgs e)
+        {
+            HideHelp();
+
+            // only ask if there is something to lose
+            if (HasTypedText() && !CartoonPopup.Confirm(this,
+                    "Leave this page? What you typed will be erased.", "Hold on", "Leave", "Stay"))
+                return;
+
+            ResetForm();
+            if (pnlNext.Visible) btnBackSecond_Click(sender, e); // back to step 1 for next time
+
+            new FrmAdmin().Show();
+            this.Hide();
+        }
+
+        private void btnExit_Click(object sender, EventArgs e)
+        {
+            HideHelp();
+
+            if (CartoonPopup.Confirm(this, "Close the application?", "Exit", "Exit", "Stay"))
+                Application.Exit();
+        }
+
+        // Esc closes the menu first, instead of pressing "Go back"
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape && helpMenu != null && helpMenu.Visible)
+            {
+                HideHelp();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // a click on the background closes the menu
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            HideHelp();
+            base.OnMouseDown(e);
+        }
+
+        private int Hx(int value)
+        {
+            return (int)Math.Round(value * helpScale);
         }
 
         private int Px(int value)

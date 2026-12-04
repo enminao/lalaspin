@@ -7,43 +7,11 @@ namespace lalaspin
     public partial class frmAdminMain
     {
         int selectedUserId;   // the card that is highlighted
-        UserRow menuUser;     // the player the menu was opened on
-        ContextMenuStrip menu;
-        ToolStripMenuItem miHistory, miBalance, miDetails, miPassword, miDelete;
 
+        // the right-click menu is built fresh each time it opens (see ArtPopupMenu in AdminDialogs.cs)
         private void BuildMenu()
         {
-            menu = new ContextMenuStrip
-            {
-                Renderer = new ArtMenuRenderer(),
-                ShowImageMargin = false,
-                Font = new Font("Georgia", 10.5f),
-                Padding = new Padding(4),
-                MinimumSize = new Size(220, 0)
-            };
-
-            miHistory = MakeItem("View history", (s, e) => ShowHistory(menuUser));
-            miBalance = MakeItem("Edit balance", (s, e) => EditBalance(menuUser));
-            miDetails = MakeItem("Edit details", (s, e) => EditDetails(menuUser));
-            miPassword = MakeItem("Reset password", (s, e) => ResetPassword(menuUser));
-            miDelete = MakeItem("Delete player", (s, e) => DeletePlayer(menuUser));
-
-            menu.Items.AddRange(new ToolStripItem[]
-            {
-                miHistory, miBalance, miDetails, miPassword,
-                new ToolStripSeparator(),
-                miDelete
-            });
-
             lstUsers.MouseDown += lstUsers_MouseDown;
-        }
-
-        // rows are about 36 tall: 8 above and below the text, 12 on the sides
-        private ToolStripMenuItem MakeItem(string text, EventHandler onClick)
-        {
-            var item = new ToolStripMenuItem(text) { Padding = new Padding(12, 8, 12, 8) };
-            item.Click += onClick;
-            return item;
         }
 
         // click selects a card, right click also opens the menu
@@ -63,10 +31,17 @@ namespace lalaspin
 
             if (e.Button != MouseButtons.Right) return;
 
-            menuUser = user;
             // an admin account and the account you are logged in with cannot be deleted
-            miDelete.Enabled = !(user.IsAdmin || user.Id == Session.UserId);
-            menu.Show(lstUsers, e.Location);
+            bool canDelete = !(user.IsAdmin || user.Id == Session.UserId);
+
+            var pop = new ArtPopupMenu();
+            pop.AddItem("View history", () => ShowHistory(user));
+            pop.AddItem("Edit balance", () => EditBalance(user));
+            pop.AddItem("Edit details", () => EditDetails(user));
+            pop.AddItem("Reset password", () => ResetPassword(user));
+            pop.AddSeparator();
+            pop.AddItem("Delete player", () => DeletePlayer(user), canDelete);
+            pop.ShowAt(this, lstUsers.PointToScreen(e.Location));
         }
 
         private static string FullName(UserRow u)

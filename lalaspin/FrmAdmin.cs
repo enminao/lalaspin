@@ -19,6 +19,7 @@ namespace lalaspin
 
         public FrmAdmin()
         {
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             InitializeComponent();
             Text = "Slot Game";
             this.WindowState = FormWindowState.Maximized;

@@ -24,47 +24,208 @@ namespace lalaspin
         }
     }
 
-    // ───────────── right-click menu look ─────────────
-    public class ArtMenuRenderer : ToolStripProfessionalRenderer
+    // totals over one player's whole win history
+    public class HistoryStats
     {
+        public int Wins;            // winning normal spins + bonuses
+        public int Losses;          // normal spins (and bought bonuses) that paid nothing
+        public decimal TotalWon;
+        public decimal Biggest;
+        public decimal PaidBets;    // total spent: all bets paid, including the cost of a bought bonus
+        public decimal NetLoss { get { return PaidBets - TotalWon; } }   // negative = the player is ahead
+    }
+
+    // ───────────── right-click menu: an ink-outlined panel, every row spans its full width ─────────────
+    public class ArtPopupMenu : Form
+    {
+        private class Entry
+        {
+            public string Text;
+            public Action Action;
+            public bool Enabled;
+            public bool Separator;
+        }
+
+        const int Border = 4;          // ink outline, the rows start right after it
+        const int RowHeight = 36;
+        const int SeparatorHeight = 8;
+        const int TextInset = 12;
+        const int MinWidth = 220;
+
         static readonly Color Ink = ColorTranslator.FromHtml("#141414");
         static readonly Color Paper = ColorTranslator.FromHtml("#ECECEA");
-        static readonly Color Disabled = ColorTranslator.FromHtml("#8C8C8C");
+        static readonly Color DisabledText = ColorTranslator.FromHtml("#8C8C8C");
+        static readonly Font FontItem = new Font("Georgia", 10.5f);
 
-        public ArtMenuRenderer() { RoundedEdges = false; }
+        readonly List<Entry> entries = new List<Entry>();
+        int hover = -1;
+        bool closing;
+        Action chosen;
+        Form ownerForm;
 
-        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        public ArtPopupMenu()
         {
-            using (var b = new SolidBrush(Paper)) e.Graphics.FillRectangle(b, e.AffectedBounds);
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            DoubleBuffered = true;
+            BackColor = Paper;
+
+            FormClosing += (s, e) => closing = true;
+            Deactivate += (s, e) => { if (!closing) Close(); };   // a click anywhere else closes it
+            FormClosed += (s, e) =>
+            {
+                // run the chosen action after the menu is gone, so its dialog opens cleanly
+                if (chosen != null && ownerForm != null && !ownerForm.IsDisposed)
+                    ownerForm.BeginInvoke(chosen);
+            };
         }
 
-        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        public void AddItem(string text, Action action, bool enabled = true)
         {
-            using (var pen = new Pen(Ink, 3f))
-                e.Graphics.DrawRectangle(pen, 1, 1, e.ToolStrip.Width - 3, e.ToolStrip.Height - 3);
+            entries.Add(new Entry { Text = text, Action = action, Enabled = enabled });
         }
 
-        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { } // no icon gutter
-
-        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        public void AddSeparator()
         {
-            bool hot = e.Item.Selected && e.Item.Enabled;
-            using (var b = new SolidBrush(hot ? Ink : Paper))
-                e.Graphics.FillRectangle(b, new Rectangle(Point.Empty, e.Item.Size));
+            entries.Add(new Entry { Separator = true });
         }
 
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        // opens the menu with its top left corner at a screen point, kept inside the screen
+        public void ShowAt(Form owner, Point screenPoint)
         {
-            if (!e.Item.Enabled) e.TextColor = Disabled;
-            else e.TextColor = e.Item.Selected ? Color.White : Ink;
-            base.OnRenderItemText(e);
+            int textWidth = 0;
+            int height = Border * 2;
+            foreach (Entry en in entries)
+            {
+                if (en.Separator) { height += SeparatorHeight; continue; }
+                height += RowHeight;
+                int w = TextRenderer.MeasureText(en.Text, FontItem, new Size(int.MaxValue, 0),
+                            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                if (w > textWidth) textWidth = w;
+            }
+
+            int width = Math.Max(MinWidth, Border * 2 + TextInset * 2 + textWidth);
+            ClientSize = new Size(width, height);
+
+            Rectangle area = Screen.FromPoint(screenPoint).WorkingArea;
+            int x = screenPoint.X;
+            int y = screenPoint.Y;
+            if (x + Width > area.Right) x = area.Right - Width;
+            if (y + Height > area.Bottom) y = Math.Max(area.Top, screenPoint.Y - Height);
+            Location = new Point(x, y);
+
+            ownerForm = owner;
+            Show(owner);
+            Activate();
         }
 
-        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        // which row is at this height, or -1 for the border, a separator or empty space
+        private int IndexAt(int y)
         {
-            int y = e.Item.Height / 2;
-            using (var pen = new Pen(Ink, 1f))
-                e.Graphics.DrawLine(pen, 8, y, e.Item.Width - 8, y);
+            int top = Border;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                int h = entries[i].Separator ? SeparatorHeight : RowHeight;
+                if (y >= top && y < top + h) return entries[i].Separator ? -1 : i;
+                top += h;
+            }
+            return -1;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.Clear(Paper);
+
+            int y = Border;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                Entry en = entries[i];
+
+                if (en.Separator)
+                {
+                    using (var pen = new Pen(Ink, 1f))
+                        g.DrawLine(pen, Border + 8, y + SeparatorHeight / 2, Width - Border - 8, y + SeparatorHeight / 2);
+                    y += SeparatorHeight;
+                    continue;
+                }
+
+                bool hot = (i == hover) && en.Enabled;
+                if (hot)
+                {
+                    // the highlight spans the whole panel, edge to edge inside the outline
+                    using (var b = new SolidBrush(Ink))
+                        g.FillRectangle(b, Border, y, Width - Border * 2, RowHeight);
+                }
+
+                Color text = !en.Enabled ? DisabledText : (hot ? Color.White : Ink);
+                TextRenderer.DrawText(g, en.Text, FontItem,
+                    new Rectangle(Border + TextInset, y, Width - Border * 2 - TextInset * 2, RowHeight), text,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+
+                y += RowHeight;
+            }
+
+            using (var pen = new Pen(Ink, Border))
+                g.DrawRectangle(pen, Border / 2, Border / 2, Width - Border, Height - Border);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int index = IndexAt(e.Y);
+            if (index != hover) { hover = index; Invalidate(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hover != -1) { hover = -1; Invalidate(); }
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            Choose(IndexAt(e.Y));
+        }
+
+        // keyboard: Up and Down move, Enter chooses, Esc closes
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            if (keyData == Keys.Down) { MoveHover(1); return true; }
+            if (keyData == Keys.Up) { MoveHover(-1); return true; }
+            if (keyData == Keys.Enter) { Choose(hover); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private void MoveHover(int direction)
+        {
+            int count = entries.Count;
+            int i = hover;
+            for (int n = 0; n < count; n++)
+            {
+                i = ((i + direction) % count + count) % count;
+                if (!entries[i].Separator && entries[i].Enabled)
+                {
+                    hover = i;
+                    Invalidate();
+                    return;
+                }
+            }
+        }
+
+        private void Choose(int index)
+        {
+            if (index < 0 || index >= entries.Count) return;
+            Entry en = entries[index];
+            if (en.Separator || !en.Enabled) return;
+
+            chosen = en.Action;
+            Close();
         }
     }
 
@@ -83,7 +244,7 @@ namespace lalaspin
         // all wins of one player, newest first. Returns null if it could not be loaded.
         public static List<WinRecord> GetWins(int userId)
         {
-            const string sql = @"SELECT WonAt, Bet, WinAmount, IsFreeSpin
+            const string sql = @"SELECT WonAt, Bet, WinAmount, IsFreeSpin, IsBonus
                                  FROM dbo.WinHistory
                                  WHERE UserId = @id
                                  ORDER BY Id DESC";
@@ -104,7 +265,8 @@ namespace lalaspin
                                 WonAt = reader.GetDateTime(0),
                                 Bet = reader.GetDecimal(1),
                                 Win = reader.GetDecimal(2),
-                                FreeSpin = reader.GetBoolean(3)
+                                FreeSpin = reader.GetBoolean(3),
+                                Bonus = reader.GetBoolean(4)
                             });
                         }
                     }
@@ -115,6 +277,45 @@ namespace lalaspin
             {
                 MessageBox.Show("Could not load history: " + ex.Message);
                 return null;
+            }
+        }
+
+        // totals over the player's whole history. Returns null if it could not be loaded.
+        public static HistoryStats GetStats(int userId)
+        {
+            // free spin rows are left out: their wins are already inside the bonus row, multiplier included
+            const string sql = @"SELECT
+                                    ISNULL(SUM(CASE WHEN IsFreeSpin = 0 AND WinAmount > 0 THEN 1 ELSE 0 END), 0),
+                                    ISNULL(SUM(CASE WHEN IsFreeSpin = 0 THEN WinAmount ELSE 0 END), 0),
+                                    ISNULL(MAX(CASE WHEN IsFreeSpin = 0 THEN WinAmount END), 0),
+                                    ISNULL(SUM(CASE WHEN IsFreeSpin = 0 THEN Bet ELSE 0 END), 0),
+                                    ISNULL(SUM(CASE WHEN IsFreeSpin = 0 AND WinAmount = 0 THEN 1 ELSE 0 END), 0)
+                                 FROM dbo.WinHistory
+                                 WHERE UserId = @id";
+            try
+            {
+                using (var conn = new SqlConnection(Session.ConnectionString))
+                using (var cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@id", userId);
+                    conn.Open();
+                    using (var reader = cmd.ExecuteReader())
+                    {
+                        if (!reader.Read()) return null;
+                        return new HistoryStats
+                        {
+                            Wins = reader.GetInt32(0),
+                            TotalWon = reader.GetDecimal(1),
+                            Biggest = reader.GetDecimal(2),
+                            PaidBets = reader.GetDecimal(3),
+                            Losses = reader.GetInt32(4)
+                        };
+                    }
+                }
+            }
+            catch
+            {
+                return null;   // GetWins already shows an error if the database is down
             }
         }
 
@@ -250,6 +451,7 @@ namespace lalaspin
 
         public readonly TextBox Box;
         bool focused;
+        Label hintLabel;
 
         public InkTextBox(int width, int maxLength)
         {
@@ -283,6 +485,36 @@ namespace lalaspin
         {
             Box.Width = Width - 24;
             Box.Location = new Point(12, (Height - Box.Height) / 2);
+            if (hintLabel != null) hintLabel.Bounds = Box.Bounds;
+        }
+
+        // grey text shown while the box is empty
+        public string Hint
+        {
+            get { return hintLabel == null ? "" : hintLabel.Text; }
+            set
+            {
+                if (hintLabel == null)
+                {
+                    hintLabel = new Label
+                    {
+                        AutoSize = false,
+                        BackColor = Card,
+                        ForeColor = ColorTranslator.FromHtml("#6F6F6F"),
+                        Font = new Font("Georgia", 10.5f),
+                        TextAlign = ContentAlignment.MiddleLeft,
+                        UseMnemonic = false,
+                        Cursor = Cursors.IBeam
+                    };
+                    hintLabel.Click += (s, e) => Box.Focus();
+                    Controls.Add(hintLabel);
+                    hintLabel.BringToFront();
+                    Box.TextChanged += (s, e) => hintLabel.Visible = Box.Text.Length == 0;
+                }
+                hintLabel.Text = value;
+                hintLabel.Visible = Box.Text.Length == 0;
+                LayoutBox();
+            }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -612,32 +844,36 @@ namespace lalaspin
         readonly BufferedListBox lst;
 
         public HistoryDialog(Image frame, UserRow user)
-            : base(frame, new Size(760, 656), "Win history", user.FirstName + " " + user.LastName + "  (Id " + user.Id + ")")
+            : base(frame, new Size(840, 656), "Win history", user.FirstName + " " + user.LastName + "  (Id " + user.Id + ")")
         {
             List<WinRecord> wins = AdminData.GetWins(user.Id);
 
-            int count = 0;
-            decimal total = 0m;
-            decimal biggest = 0m;
-            if (wins != null)
+            // six totals across the top, all from the database
+            HistoryStats stats = AdminData.GetStats(user.Id);
+            Func<decimal, string> money = v => stats == null ? "-" : v.ToString("N2");
+            string[] statLabels = { "Wins", "Losses", "Total won", "Biggest win", "Total spent", "Net loss" };
+            string[] statValues =
             {
-                foreach (WinRecord w in wins)
-                {
-                    count++;
-                    total += w.Win;
-                    if (w.Win > biggest) biggest = w.Win;
-                }
-            }
+                stats == null ? "-" : stats.Wins.ToString("N0"),
+                stats == null ? "-" : stats.Losses.ToString("N0"),
+                money(stats == null ? 0m : stats.TotalWon),
+                money(stats == null ? 0m : stats.Biggest),
+                money(stats == null ? 0m : stats.PaidBets),
+                money(stats == null ? 0m : stats.NetLoss)
+            };
 
-            // three totals across the top
-            string[] statLabels = { "Wins", "Total won", "Biggest win" };
-            string[] statValues = { count.ToString("N0"), total.ToString("N2"), biggest.ToString("N2") };
-            int colW = ContentWidth / 3;
-            for (int i = 0; i < 3; i++)
+            // the two counts are short, so they get narrower columns than the money amounts
+            float[] weights = { 0.7f, 0.7f, 1.2f, 1.2f, 1.2f, 1.2f };
+            float totalWeight = 0f;
+            foreach (float wt in weights) totalWeight += wt;
+
+            int statX = ContentLeft;
+            for (int i = 0; i < statLabels.Length; i++)
             {
-                int x = ContentLeft + i * colW;
-                Controls.Add(MakeLabel(statLabels[i], x, ContentTop, colW, 20, FontLabel, Muted));
-                Controls.Add(MakeLabel(statValues[i], x, ContentTop + 24, colW, 32, FontFigure, Ink));
+                int colW = (int)(ContentWidth * weights[i] / totalWeight);
+                Controls.Add(MakeLabel(statLabels[i], statX, ContentTop, colW, 20, FontLabel, Muted));
+                Controls.Add(MakeLabel(statValues[i], statX, ContentTop + 24, colW, 32, FontFigure, Ink));
+                statX += colW;
             }
 
             // column headers
@@ -714,13 +950,14 @@ namespace lalaspin
             TextRenderer.DrawText(g, w.Win.ToString("N2"), FontMonoRow,
                 new Rectangle(x + ColWin, y, 128, h), Ink, flags);
 
-            if (w.FreeSpin)
+            string pill = w.Bonus ? "Bonus" : (w.FreeSpin ? "Free spin" : null);
+            if (pill != null)
             {
                 var tag = new Rectangle(x + ColTag, y + 8, 80, 20);
                 using (var path = ArtShapes.RoundedRect(tag, 10))
                 using (var fill = new SolidBrush(Ink))
                     g.FillPath(fill, path);
-                TextRenderer.DrawText(g, "Free spin", FontPill, tag, Color.White,
+                TextRenderer.DrawText(g, pill, FontPill, tag, Color.White,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
             }

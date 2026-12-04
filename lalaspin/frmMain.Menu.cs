@@ -2,39 +2,47 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace lalaspin
 {
-    // The settings menu: Top Up, Withdraw, How to Play, History and Exit.
+    // The settings menu: Top Up, Withdraw, How to Play, History and Log out.
     // pnlSettings (declared in frmMain.cs) is the frame. Inside it there are four pages
     // and only one is visible at a time: the menu list, top up, the QR page and withdraw.
-    // The exit popup and the withdraw popup are separate panels in the middle of the game.
+    // The log out popup and the withdraw popup are separate panels in the middle of the game.
+    // Top up, QR and withdraw are PlatePanels and use the controls in InkControls.cs.
     public partial class frmMain
     {
         private static readonly Color MenuInk = Color.FromArgb(30, 30, 30);
         private static readonly Color MenuPaper = Color.FromArgb(245, 245, 245);
 
-        private readonly Panel pageMenu = new Panel();
-        private readonly Panel pageTopUp = new Panel();
-        private readonly Panel pageQr = new Panel();
-        private readonly Panel pageWithdraw = new Panel();
-        private readonly Panel pageHistory = new Panel();
-        private readonly ListView lvHistory = new ListView();    // the 20 latest wins, it scrolls by itself
+        // size and place of the riveted plate for top up, QR and withdraw (its bottom edge stays at 548)
+        private static readonly Rectangle PlateBounds = new Rectangle(14, 256, 280, 292);
+
+        // history needs more room to be easy to read
+        private static readonly Rectangle HistoryBounds = new Rectangle(14, 142, 340, 406);
+
+        private readonly Panel pageMenu = new PlatePanel();
+        private readonly Panel pageTopUp = new PlatePanel();
+        private readonly Panel pageQr = new PlatePanel();
+        private readonly Panel pageWithdraw = new PlatePanel();
+        private readonly Panel pageHistory = new PlatePanel();
+        private readonly PlateList lstHistory = new PlateList(); // the 20 latest wins, it scrolls by itself
         private readonly Label lblHistoryNote = new Label();
-        private readonly Panel pageHowTo = new Panel();          // as big as the slot board
-        private readonly Label[] lblHowToPay = new Label[10];    // index = symbol number 1 to 9
+        private readonly Panel pageHowTo = new PlatePanel();     // as big as the slot board
+        private readonly PayCell[] payCells = new PayCell[10];   // index = symbol number 1 to 9
         private Label lblHowToBet;                               // "Wins shown are for your current bet of 5"
-        private readonly Panel pnlConfirm = new Panel();         // "Exit game?" popup
+        private readonly Panel pnlConfirm = new Panel();         // "Log out?" popup
         private readonly Panel pnlWithdrawConfirm = new Panel(); // "Withdraw 1000?" popup
 
-        private readonly TextBox txtTopUp = new TextBox();
+        private readonly PlateField txtTopUp = new PlateField();
         private readonly Label lblTopUpError = new Label();
         private decimal topUpAmount; // typed on the top up page, added when "Continue to App" is clicked
         private Label lblPay;        // "Pay 1000" at the top of the QR page
         private Label lblPhone;      // the user's contact number on the top up page
 
-        private readonly TextBox txtWithdraw = new TextBox();
+        private readonly PlateField txtWithdraw = new PlateField();
         private readonly Label lblWithdrawError = new Label();
         private decimal withdrawAmount; // typed on the withdraw page, taken from the balance after "Yes"
         private Label lblWithdrawPhone;        // the user's contact number on the withdraw page
@@ -56,7 +64,7 @@ namespace lalaspin
             pnlGame.Controls.Add(pnlSettings);
             pnlSettings.BringToFront(); // above the slot frame
 
-            // the pages sit inside the frame and leave the outline visible
+            // the pages sit inside the frame and leave the outline visible (ShowPage sets the real size)
             foreach (Panel page in new[] { pageMenu, pageTopUp, pageQr, pageWithdraw, pageHistory, pageHowTo })
             {
                 page.Location = new Point(4, 4);
@@ -74,176 +82,172 @@ namespace lalaspin
             ShowPage(pageMenu);
         }
 
+        // five paper buttons on the plate, same size and spacing as the other plate pages (x 22 to 258)
         private void BuildMenuPage()
         {
-            var btnTopUp = MakeMenuButton(pageMenu, "Top Up", 16, 16, 220, 36);
-            btnTopUp.Click += (s, e) => ShowPage(pageTopUp);
-
-            var btnWithdraw = MakeMenuButton(pageMenu, "Withdraw", 16, 60, 220, 36);
-            btnWithdraw.Click += (s, e) => ShowPage(pageWithdraw);
-
-            var btnHowTo = MakeMenuButton(pageMenu, "How to Play", 16, 104, 220, 36);
-            btnHowTo.Click += (s, e) => ShowPage(pageHowTo);
-
-            var btnHistory = MakeMenuButton(pageMenu, "History", 16, 148, 220, 36);
-            btnHistory.Click += (s, e) => ShowPage(pageHistory);
-
-            var btnExit = MakeMenuButton(pageMenu, "Exit", 16, 192, 220, 36);
-            btnExit.Click += (s, e) => ShowExitPopup(true);
+            AddMenuItem("Top Up", 22, () => ShowPage(pageTopUp));
+            AddMenuItem("Withdraw", 74, () => ShowPage(pageWithdraw));
+            AddMenuItem("How to Play", 126, () => ShowPage(pageHowTo));
+            AddMenuItem("History", 178, () => ShowPage(pageHistory));
+            AddMenuItem("Log out", 230, () => ShowExitPopup(true));
         }
 
+        private void AddMenuItem(string text, int y, Action onClick)
+        {
+            var item = new InkButton(false)
+            {
+                Text = text,
+                Location = new Point(22, y),
+                Size = new Size(240, 44) // 236 x 40 face plus the shadow
+            };
+            item.Click += (s, e) => onClick();
+            pageMenu.Controls.Add(item);
+        }
+
+        // The three plate pages share one grid (280 x 292 plate, content from x 22 to 258):
+        //   y 22   header row   - logo placard and contact number (top up, withdraw)
+        //   y 104  label        - "Amount"
+        //   y 126  field        - 48 tall including its shadow
+        //   y 178  error line
+        //   y 226  button row   - Back on the left, the main action on the right
         private void BuildTopUpPage()
         {
             string folder = FindImagesFolder();
             var missing = new List<string>();
-            gcashLogo = LoadImage(folder, "GCash_logo", 214, 120, missing);
-            Image qrImage = LoadImage(folder, "Rickrolling_QR_code", 360, 360, missing);
+            gcashLogo = LoadImage(folder, "GCash_logo", 288, 162, missing); // 16:9, drawn at 96 x 54
+            Image qrImage = LoadImage(folder, "Rickrolling_QR_code", 400, 400, missing);
             if (missing.Count > 0)
                 MessageBox.Show("Could not find these images in the IMAGES folder:\n\n" +
                     string.Join("\n", missing));
 
-            // logo and the user's contact number
-            pageTopUp.Controls.Add(new PictureBox
-            {
-                Location = new Point(14, 14),
-                Size = new Size(107, 60),
-                Image = gcashLogo,
-                SizeMode = PictureBoxSizeMode.Zoom
-            });
-            lblPhone = MakeLabel(pageTopUp, "", 126, 29, 122, 30, 11, FontStyle.Bold, ContentAlignment.MiddleLeft);
-
-            // amount
-            MakeLabel(pageTopUp, "Amount:", 12, 94, 70, 24, 10, FontStyle.Bold, ContentAlignment.MiddleLeft);
-            txtTopUp.Location = new Point(82, 92);
-            txtTopUp.Size = new Size(154, 28);
-            txtTopUp.Font = new Font("Segoe UI", 11);
-            txtTopUp.TabStop = false;
-            txtTopUp.KeyDown += (s, e) =>
-            {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    TopUpContinue();
-                    e.SuppressKeyPress = true;
-                }
-            };
-            pageTopUp.Controls.Add(txtTopUp);
-
-            lblTopUpError.Location = new Point(12, 124);
-            lblTopUpError.Size = new Size(228, 20);
-            lblTopUpError.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            lblTopUpError.ForeColor = Color.FromArgb(170, 30, 30);
-            pageTopUp.Controls.Add(lblTopUpError);
-
-            var btnContinue = MakeMenuButton(pageTopUp, "Continue", 46, 152, 160, 38);
-            btnContinue.Click += (s, e) => TopUpContinue();
-
-            var btnBack = MakeMenuButton(pageTopUp, "Back", 12, 206, 80, 28);
-            btnBack.Click += (s, e) => ShowPage(pageMenu);
+            lblPhone = BuildGcashHeader(pageTopUp);
+            BuildAmountEntry(pageTopUp, txtTopUp, lblTopUpError, TopUpContinue);
+            AddButtonRow(pageTopUp, "Continue", TopUpContinue, () => ShowPage(pageMenu));
 
             // these pages use the same loaded images, so they are built from here
             BuildQrPageContent(qrImage);
-            BuildWithdrawPage(gcashLogo);
+            BuildWithdrawPage();
         }
 
         private void BuildQrPageContent(Image qrImage)
         {
             // the amount to pay, filled in when the user clicks Continue on the top up page
-            lblPay = MakeLabel(pageQr, "Pay 0", 0, 8, 252, 28, 14, FontStyle.Bold,
+            lblPay = MakeLabel(pageQr, "Pay 0", 14, 22, 252, 30, 17, FontStyle.Regular,
                 ContentAlignment.MiddleCenter);
+            lblPay.Font = Ink.Heavy(17);
 
-            pageQr.Controls.Add(new PictureBox
+            // the QR code sits on a placard, 144 x 144 plus the shadow (x 68 centers the face)
+            pageQr.Controls.Add(new InkTile(qrImage)
             {
-                Location = new Point(56, 40),
-                Size = new Size(140, 140),
-                Image = qrImage,
-                SizeMode = PictureBoxSizeMode.Zoom
+                Location = new Point(68, 58),
+                Size = new Size(148, 148)
             });
 
-            // clickable text, it does not open anything, it only adds the amount
-            var lblContinueApp = MakeLabel(pageQr, "Continue to App", 0, 184, 252, 24, 11,
-                FontStyle.Bold | FontStyle.Underline, ContentAlignment.MiddleCenter);
-            lblContinueApp.ForeColor = Color.FromArgb(0, 90, 200);
-            lblContinueApp.Cursor = Cursors.Hand;
-            lblContinueApp.Click += (s, e) => ContinueToApp();
-
-            var btnBack = MakeMenuButton(pageQr, "Back", 12, 212, 80, 26);
-            btnBack.Click += (s, e) => ShowPage(pageTopUp);
+            // it does not open anything, it only adds the amount
+            AddButtonRow(pageQr, "Continue to App", ContinueToApp, () => ShowPage(pageTopUp));
         }
 
-        // logo and contact number, "Enter Amount:" with a text box, and a Confirm button
-        private void BuildWithdrawPage(Image gcashLogo)
+        // same layout as top up: logo and contact number, "Amount" with a field, and a Confirm button
+        private void BuildWithdrawPage()
         {
-            pageWithdraw.Controls.Add(new PictureBox
-            {
-                Location = new Point(14, 14),
-                Size = new Size(107, 60),
-                Image = gcashLogo,
-                SizeMode = PictureBoxSizeMode.Zoom
-            });
-            lblWithdrawPhone = MakeLabel(pageWithdraw, "", 126, 29, 122, 30, 11, FontStyle.Bold,
-                ContentAlignment.MiddleLeft);
+            lblWithdrawPhone = BuildGcashHeader(pageWithdraw);
+            BuildAmountEntry(pageWithdraw, txtWithdraw, lblWithdrawError, WithdrawContinue);
+            AddButtonRow(pageWithdraw, "Confirm", WithdrawContinue, () => ShowPage(pageMenu));
+        }
 
-            MakeLabel(pageWithdraw, "Enter Amount:", 8, 94, 98, 24, 10, FontStyle.Bold, ContentAlignment.MiddleLeft);
-            txtWithdraw.Location = new Point(106, 92);
-            txtWithdraw.Size = new Size(130, 28);
-            txtWithdraw.Font = new Font("Segoe UI", 11);
-            txtWithdraw.TabStop = false;
-            txtWithdraw.KeyDown += (s, e) =>
+        // GCash logo on a placard with the contact number beside it. Returns the number label.
+        private Label BuildGcashHeader(Panel page)
+        {
+            // face 102 x 60 = logo 96 x 54 (16:9) plus the 3 px outline on each side
+            page.Controls.Add(new InkTile(gcashLogo)
+            {
+                Location = new Point(22, 22),
+                Size = new Size(106, 64)
+            });
+
+            Label caption = MakeLabel(page, "Mobile number", 142, 30, 116, 18, 8.5f, FontStyle.Regular,
+                ContentAlignment.MiddleLeft);
+            caption.ForeColor = Ink.Muted;
+
+            Label number = MakeLabel(page, "", 142, 48, 116, 26, 12, FontStyle.Regular,
+                ContentAlignment.MiddleLeft);
+            number.Font = Ink.Heavy(12);
+            return number;
+        }
+
+        // "Amount", the field and the red error line under it. Enter does the same as the main button.
+        private void BuildAmountEntry(Panel page, PlateField field, Label error, Action onEnter)
+        {
+            MakeLabel(page, "Amount", 22, 104, 236, 20, 10, FontStyle.Bold, ContentAlignment.MiddleLeft);
+
+            field.Location = new Point(22, 126);
+            field.Size = new Size(236, 48);
+            field.KeyDown += (s, e) =>
             {
                 if (e.KeyCode == Keys.Enter)
                 {
-                    WithdrawContinue();
+                    onEnter();
                     e.SuppressKeyPress = true;
                 }
             };
-            pageWithdraw.Controls.Add(txtWithdraw);
+            page.Controls.Add(field);
 
-            lblWithdrawError.Location = new Point(12, 124);
-            lblWithdrawError.Size = new Size(228, 20);
-            lblWithdrawError.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            lblWithdrawError.ForeColor = Color.FromArgb(170, 30, 30);
-            pageWithdraw.Controls.Add(lblWithdrawError);
-
-            var btnConfirm = MakeMenuButton(pageWithdraw, "Confirm", 46, 152, 160, 38);
-            btnConfirm.Click += (s, e) => WithdrawContinue();
-
-            var btnBack = MakeMenuButton(pageWithdraw, "Back", 12, 206, 80, 28);
-            btnBack.Click += (s, e) => ShowPage(pageMenu);
+            error.Location = new Point(22, 178);
+            error.Size = new Size(236, 20);
+            error.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            error.ForeColor = Color.FromArgb(170, 30, 30);
+            page.Controls.Add(error);
         }
 
-        // title and Back on top, then a list of the 20 latest wins. The list shows its own scroll bar
-        // when there are more rows than fit.
+        // Back (paper) on the left, the main action (dark) on the right
+        private void AddButtonRow(Panel page, string mainText, Action onMain, Action onBack)
+        {
+            var back = new InkButton(false)
+            {
+                Text = "Back",
+                Location = new Point(22, 226),
+                Size = new Size(88, 48)
+            };
+            back.Click += (s, e) => onBack();
+            page.Controls.Add(back);
+
+            var main = new InkButton(true)
+            {
+                Text = mainText,
+                Location = new Point(118, 226),
+                Size = new Size(144, 48)
+            };
+            main.Click += (s, e) => onMain();
+            page.Controls.Add(main);
+        }
+
+        // plate page, 340 x 406: title, a note with the count, the list of the 20 latest wins (7 rows
+        // show at once, the list scrolls) and Back at the bottom left like the other plate pages
         private void BuildHistoryPage()
         {
-            var btnBack = MakeMenuButton(pageHistory, "Back", 8, 6, 64, 26);
-            btnBack.Click += (s, e) => ShowPage(pageMenu);
+            Label title = MakeLabel(pageHistory, "History", 14, 22, 312, 30, 17, FontStyle.Regular,
+                ContentAlignment.MiddleCenter);
+            title.Font = Ink.Heavy(17);
 
-            MakeLabel(pageHistory, "History", 80, 6, 92, 26, 13, FontStyle.Bold, ContentAlignment.MiddleCenter);
-
-            lblHistoryNote.Location = new Point(8, 34);
-            lblHistoryNote.Size = new Size(236, 18);
-            lblHistoryNote.Font = new Font("Segoe UI", 9, FontStyle.Italic);
-            lblHistoryNote.ForeColor = MenuInk;
+            lblHistoryNote.Location = new Point(14, 54);
+            lblHistoryNote.Size = new Size(312, 20);
+            lblHistoryNote.Font = new Font("Segoe UI", 10);
+            lblHistoryNote.ForeColor = Ink.Muted;
             lblHistoryNote.TextAlign = ContentAlignment.MiddleCenter;
             pageHistory.Controls.Add(lblHistoryNote);
 
-            lvHistory.Location = new Point(8, 56);
-            lvHistory.Size = new Size(236, 180);
-            lvHistory.View = View.Details;
-            lvHistory.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-            lvHistory.FullRowSelect = true;
-            lvHistory.MultiSelect = false;
-            lvHistory.BorderStyle = BorderStyle.FixedSingle;
-            lvHistory.BackColor = MenuPaper;
-            lvHistory.ForeColor = MenuInk;
-            lvHistory.Font = new Font("Segoe UI", 9);
-            lvHistory.TabStop = false;
-            lvHistory.Columns.Add("Time", 94);
-            lvHistory.Columns.Add("Bet", 52, HorizontalAlignment.Right);
-            lvHistory.Columns.Add("Win", 66, HorizontalAlignment.Right);
-            // rows are only for reading, so they never stay highlighted
-            lvHistory.ItemSelectionChanged += (s, e) => { if (e.IsSelected) e.Item.Selected = false; };
-            pageHistory.Controls.Add(lvHistory);
+            lstHistory.Location = new Point(22, 84);
+            lstHistory.Size = new Size(300, 248);
+            pageHistory.Controls.Add(lstHistory);
+
+            var back = new InkButton(false)
+            {
+                Text = "Back",
+                Location = new Point(22, 340),
+                Size = new Size(88, 48)
+            };
+            back.Click += (s, e) => ShowPage(pageMenu);
+            pageHistory.Controls.Add(back);
         }
 
         // fills the list with the 20 latest wins of the player, newest first
@@ -251,77 +255,86 @@ namespace lalaspin
         {
             List<WinRecord> wins = Session.GetLatestWins(20);
 
-            lvHistory.BeginUpdate();
-            lvHistory.Items.Clear();
+            var rows = new List<string[]>();
             if (wins != null)
             {
                 foreach (WinRecord w in wins)
-                {
-                    var item = new ListViewItem(w.WonAt.ToString("dd MMM HH:mm", CultureInfo.CurrentCulture));
-                    item.SubItems.Add(w.FreeSpin ? "Free" : FormatAmount(w.Bet)); // free spins cost nothing
-                    item.SubItems.Add(w.Win.ToString("N2"));
-                    lvHistory.Items.Add(item);
-                }
+                    rows.Add(new[]
+                    {
+                        w.WonAt.ToString("dd MMM HH:mm", CultureInfo.CurrentCulture),
+                        w.FreeSpin ? "Free" : FormatAmount(w.Bet), // free spins cost nothing
+                        w.Win.ToString("N2")
+                    });
             }
-            lvHistory.EndUpdate();
 
-            lblHistoryNote.Text = wins == null ? "Could not load history"
-                                : wins.Count == 0 ? "No wins yet"
-                                : "Your " + wins.Count + " latest wins";
+            lstHistory.EmptyText = wins == null ? "Could not load history" : "No wins yet";
+            lstHistory.SetRows(rows);
+            lblHistoryNote.Text = wins != null && wins.Count > 0 ? "Your " + wins.Count + " latest wins" : "";
         }
 
-        // rules text at the top, the 9 symbols with their wins in the middle, the scatter at the bottom.
-        // The page is laid out for the size of the slot board inside its frame: 608 x 481.
+        // The page fills the slot board (616 x 489) and is a plate like the others.
+        //   y 18   Back and the title
+        //   y 66   rules text, y 106 the bet note
+        //   y 136  the 9 symbols as 3 x 3 PayCells, 84 apart
+        //   y 392  a line, then the scatter at y 402
         private void BuildHowToPage()
         {
-            var btnBack = MakeMenuButton(pageHowTo, "Back", 8, 6, 70, 26);
+            var btnBack = new InkButton(false)
+            {
+                Text = "Back",
+                Location = new Point(22, 18),
+                Size = new Size(88, 44)
+            };
             btnBack.Click += (s, e) => ShowPage(pageMenu);
+            pageHowTo.Controls.Add(btnBack);
 
-            MakeLabel(pageHowTo, "HOW TO PLAY", 84, 6, 440, 26, 15, FontStyle.Bold, ContentAlignment.MiddleCenter);
+            Label title = MakeLabel(pageHowTo, "How to Play", 120, 22, 376, 30, 17, FontStyle.Regular,
+                ContentAlignment.MiddleCenter);
+            title.Font = Ink.Heavy(17);
 
             MakeLabel(pageHowTo,
                 "Symbols pay anywhere on the screen. The total number of the same symbol " +
                 "on the screen at the end of a spin decides the value of the win.",
-                24, 34, 560, 40, 10, FontStyle.Regular, ContentAlignment.MiddleCenter);
+                22, 66, 572, 40, 10.5f, FontStyle.Regular, ContentAlignment.MiddleCenter);
 
-            lblHowToBet = MakeLabel(pageHowTo, "", 24, 72, 560, 18, 9, FontStyle.Italic,
+            lblHowToBet = MakeLabel(pageHowTo, "", 22, 106, 572, 20, 10, FontStyle.Regular,
                 ContentAlignment.MiddleCenter);
+            lblHowToBet.ForeColor = Ink.Muted;
 
             // 3 x 3 symbols, the best paying symbol first (symbol 9 down to symbol 1)
-            const int cellWidth = 202;
-            const int cellHeight = 104;
             for (int i = 0; i < 9; i++)
             {
                 int symbol = 9 - i;
-                int cellX = (i % 3) * cellWidth;
-                int cellY = 94 + (i / 3) * cellHeight;
-
-                pageHowTo.Controls.Add(new PictureBox
+                payCells[symbol] = new PayCell(symbolImages[symbol])
                 {
-                    Location = new Point(cellX + (cellWidth - 44) / 2, cellY),
-                    Size = new Size(44, 44),
-                    Image = symbolImages[symbol],
-                    SizeMode = PictureBoxSizeMode.Zoom
-                });
-
-                lblHowToPay[symbol] = MakeLabel(pageHowTo, "", cellX, cellY + 46, cellWidth, 52, 9.5f,
-                    FontStyle.Bold, ContentAlignment.TopCenter);
+                    Location = new Point(22 + (i % 3) * 192, 136 + (i / 3) * 84),
+                    Size = new Size(188, 76)
+                };
+                pageHowTo.Controls.Add(payCells[symbol]);
             }
 
-            // the scatter
+            // a thin ink line, then the scatter
+            pageHowTo.Controls.Add(new Panel
+            {
+                Location = new Point(22, 392),
+                Size = new Size(572, 2),
+                BackColor = Ink.Line
+            });
+
             pageHowTo.Controls.Add(new PictureBox
             {
-                Location = new Point(70, 412),
+                Location = new Point(34, 402),
                 Size = new Size(56, 56),
                 Image = symbolImages[Scatter],
                 SizeMode = PictureBoxSizeMode.Zoom
             });
-            MakeLabel(pageHowTo, "This is the SCATTER symbol.", 142, 410, 420, 22, 10.5f, FontStyle.Bold,
-                ContentAlignment.MiddleLeft);
+            Label scatter = MakeLabel(pageHowTo, "This is the SCATTER symbol", 106, 402, 480, 24, 11.5f,
+                FontStyle.Regular, ContentAlignment.MiddleLeft);
+            scatter.Font = Ink.Heavy(11.5f);
             MakeLabel(pageHowTo,
                 "Land 3 gloves anywhere on the screen to activate the Scatter game. " +
                 "Gloves pay nothing by themselves, and free spins cost nothing.",
-                142, 432, 420, 40, 9.5f, FontStyle.Regular, ContentAlignment.TopLeft);
+                106, 428, 480, 36, 10.5f, FontStyle.Regular, ContentAlignment.TopLeft);
         }
 
         // shows the wins for the bet that is selected right now, so the numbers match what the player can win
@@ -333,10 +346,10 @@ namespace lalaspin
             for (int symbol = 1; symbol <= 9; symbol++)
             {
                 double[] pay = PayTable[symbol - 1]; // { 8-9, 10-11, 12+ }
-                lblHowToPay[symbol].Text =
-                    "12+  " + (bet * (decimal)pay[2]).ToString("N2") + Environment.NewLine +
-                    "10 - 11  " + (bet * (decimal)pay[1]).ToString("N2") + Environment.NewLine +
-                    "8 - 9  " + (bet * (decimal)pay[0]).ToString("N2");
+                payCells[symbol].SetAmounts(
+                    (bet * (decimal)pay[2]).ToString("N2"),
+                    (bet * (decimal)pay[1]).ToString("N2"),
+                    (bet * (decimal)pay[0]).ToString("N2"));
             }
         }
 
@@ -349,12 +362,12 @@ namespace lalaspin
             pnlConfirm.Visible = false;
             pnlConfirm.Paint += (s, e) => DrawFrame(e.Graphics, pnlConfirm, true);
 
-            MakeLabel(pnlConfirm, "Exit game?", 20, 20, 340, 32, 15, FontStyle.Bold, ContentAlignment.MiddleCenter);
-            MakeLabel(pnlConfirm, "Are you sure you want to leave the game?", 20, 62, 340, 40, 10.5f,
+            MakeLabel(pnlConfirm, "Log out?", 20, 20, 340, 32, 15, FontStyle.Bold, ContentAlignment.MiddleCenter);
+            MakeLabel(pnlConfirm, "Are you sure you want to log out?", 20, 62, 340, 40, 10.5f,
                 FontStyle.Regular, ContentAlignment.MiddleCenter);
 
             var btnYes = MakeMenuButton(pnlConfirm, "Yes", 50, 122, 120, 42);
-            btnYes.Click += (s, e) => Close();
+            btnYes.Click += (s, e) => LogOut();
 
             var btnNo = MakeMenuButton(pnlConfirm, "No", 210, 122, 120, 42);
             btnNo.Click += (s, e) => ShowExitPopup(false);
@@ -398,9 +411,12 @@ namespace lalaspin
         // shows one of the pages and hides the others
         private void ShowPage(Panel page)
         {
-            // the frame is small for the menu pages and exactly as big as the slot board for How to Play
-            pnlSettings.Bounds = page == pageHowTo ? board.Bounds : new Rectangle(14, 296, 260, 252);
-            page.Bounds = new Rectangle(4, 4, pnlSettings.Width - 8, pnlSettings.Height - 8);
+            // every page is a riveted plate that fills the whole frame and draws its own edge:
+            // the slot board size for How to Play, a taller one for History, the standard one for the rest
+            pnlSettings.Bounds = page == pageHowTo ? board.Bounds
+                               : page == pageHistory ? HistoryBounds
+                               : PlateBounds;
+            page.Bounds = new Rectangle(0, 0, pnlSettings.Width, pnlSettings.Height);
 
             pageMenu.Visible = page == pageMenu;
             pageTopUp.Visible = page == pageTopUp;
@@ -454,7 +470,7 @@ namespace lalaspin
                 return;
             }
 
-            if (show) ShowBuyPanel(false); // only one menu open at a time
+            if (show) { ShowBuyPanel(false); ShowAutoPanel(false); } // only one menu open at a time
             pnlSettings.Visible = show;
 
             if (show)
@@ -475,6 +491,20 @@ namespace lalaspin
             btnSettings.Active = show; // the button turns white while the menu is open
             btnSettings.Invalidate();
             if (!show) spinButton.Focus(); // so Space spins again right away
+        }
+
+        // ---------- log out ----------
+
+        // "Yes" in the log out popup: back to the start screen. If the start form was only hidden
+        // it is shown again, otherwise a new one is opened.
+        private void LogOut()
+        {
+            Form start = Application.OpenForms.OfType<frmStart>().FirstOrDefault();
+            if (start == null) start = new frmStart();
+
+            start.Show();
+            start.Activate();
+            Close(); // closes only the game form
         }
 
         // ---------- top up ----------
